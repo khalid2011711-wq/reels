@@ -65,7 +65,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _local_point(point: Vector2) -> Vector2:
-	return get_global_transform_with_canvas().affine_inverse().xform(point)
+	return get_global_transform_with_canvas().affine_inverse() * point
 
 
 func _is_inside(point: Vector2) -> bool:

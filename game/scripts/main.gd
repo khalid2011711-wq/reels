@@ -486,7 +486,7 @@ func _handle_results_input(event: InputEvent) -> void:
 func _button_contains(button: Button, point: Vector2) -> bool:
 	if button == null or not button.is_visible_in_tree():
 		return false
-	var local_point := button.get_global_transform_with_canvas().affine_inverse().xform(point)
+	var local_point: Vector2 = button.get_global_transform_with_canvas().affine_inverse() * point
 	return Rect2(Vector2.ZERO, button.size).has_point(local_point)
 
 
