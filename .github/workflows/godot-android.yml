@@ -100,7 +100,9 @@ jobs:
         run: |
           output="$("$GODOT" --headless --path game --quit-after 10 2>&1)"
           printf '%s\n' "$output"
-          if printf '%s\n' "$output" | grep -E "SCRIPT ERROR|Parse Error"; then
+          errors="$(printf '%s\n' "$output" | grep -E "SCRIPT ERROR|Parse Error" | head -20)"
+          if [ -n "$errors" ]; then
+            echo "::error::Godot smoke test: $errors"
             exit 1
           fi
 
