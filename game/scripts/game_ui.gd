@@ -39,7 +39,7 @@ func _ready() -> void:
 	_build_game_controls()
 	_build_menu()
 	_build_results()
-	_rebuild_room_list([])
+	rebuild_room_list([])
 
 
 func _build_game_controls() -> void:
