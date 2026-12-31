@@ -9,6 +9,7 @@ signal touch_size_changed(value: float)
 signal bot_count_changed(value: float)
 
 const DEFAULT_ROOM_NAME: String = "Wadi Room"
+const JoystickScript = preload("res://scripts/touch_joystick.gd")
 
 var menu_panel: PanelContainer
 var status_label: Label
@@ -42,7 +43,7 @@ func _ready() -> void:
 
 
 func _build_game_controls() -> void:
-	joystick = preload("res://scripts/touch_joystick.gd").new()
+	joystick = JoystickScript.new()
 	joystick.position = Vector2(24.0, 450.0)
 	joystick.size = Vector2(240.0, 240.0)
 	joystick.base_radius = 80.0

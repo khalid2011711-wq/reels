@@ -98,12 +98,19 @@ jobs:
 
       - name: Run headless smoke test
         run: |
-          "$GODOT" --headless --path game --quit-after 10
+          output="$("$GODOT" --headless --path game --quit-after 10 2>&1)"
+          printf '%s\n' "$output"
+          if printf '%s\n' "$output" | grep -E "SCRIPT ERROR|Parse Error"; then
+            exit 1
+          fi
 
       - name: Run Stage 3 rules and bot test
         run: |
           output="$("$GODOT" --headless --path game --script res://tests/stage3_test.gd 2>&1)"
           printf '%s\n' "$output"
+          if printf '%s\n' "$output" | grep -E "SCRIPT ERROR|Parse Error"; then
+            exit 1
+          fi
           printf '%s\n' "$output" | grep -q "STAGE3 TEST OK"
 
       - name: Export debug APK

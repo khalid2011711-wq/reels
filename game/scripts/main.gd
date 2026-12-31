@@ -693,6 +693,8 @@ func _make_state() -> Dictionary:
 func _publish_state() -> void:
 	if rules == null:
 		return
+	if is_host:
+		_refresh_room_info()
 	var state: Dictionary = _make_state()
 	_apply_state(state)
 	if not is_host or not network_active:
