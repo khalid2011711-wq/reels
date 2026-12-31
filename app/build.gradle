@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' version '8.5.2' }
+
+android {
+    namespace 'com.home.reels'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.home.reels'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    compileOptions { encoding 'UTF-8' }
+}
