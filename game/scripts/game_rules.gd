@@ -10,9 +10,12 @@ var obstacles: Array = []
 var spawn_points: Array = []
 var lantern_positions: Array = []
 var players: Dictionary = {}
+var player_stats: Dictionary = {}
 var lanterns: Array = []
 var action_cooldowns: Dictionary = {}
 var complete: bool = false
+var elapsed_time: float = 0.0
+var finish_time: float = 0.0
 
 
 func _init(
@@ -30,9 +33,39 @@ func _init(
 
 func reset() -> void:
 	players.clear()
+	player_stats.clear()
 	action_cooldowns.clear()
-	lanterns.clear()
+	elapsed_time = 0.0
+	finish_time = 0.0
 	complete = false
+	_reset_lanterns()
+
+
+func restart() -> void:
+	action_cooldowns.clear()
+	elapsed_time = 0.0
+	finish_time = 0.0
+	complete = false
+	_reset_lanterns()
+	for player_id in players.keys():
+		var player: Dictionary = players[player_id]
+		var slot: int = int(player["slot"])
+		var spawn_index: int = clampi(slot - 1, 0, spawn_points.size() - 1)
+		var spawn_position := Vector3.ZERO
+		if spawn_index >= 0 and spawn_index < spawn_points.size():
+			spawn_position = spawn_points[spawn_index]
+		player["position"] = spawn_position
+		players[player_id] = player
+		action_cooldowns[player_id] = 0.0
+	for player_id in player_stats.keys():
+		var stats: Dictionary = player_stats[player_id]
+		stats["lanterns"] = 0
+		stats["connected"] = players.has(int(player_id))
+		player_stats[player_id] = stats
+
+
+func _reset_lanterns() -> void:
+	lanterns.clear()
 	for index in range(lantern_positions.size()):
 		lanterns.append({
 			"id": index,
@@ -42,16 +75,34 @@ func reset() -> void:
 		})
 
 
-func add_player(player_id: int, slot: int) -> void:
+func add_player(
+		player_id: int,
+		slot: int,
+		display_name: String = "",
+		is_bot: bool = false
+) -> void:
 	var safe_slot: int = clampi(slot, 1, 4)
 	var spawn_index: int = clampi(safe_slot - 1, 0, spawn_points.size() - 1)
 	var spawn_position := Vector3.ZERO
 	if spawn_index >= 0 and spawn_index < spawn_points.size():
 		spawn_position = spawn_points[spawn_index]
+	var safe_name: String = display_name.strip_edges()
+	if safe_name.is_empty():
+		safe_name = "Player %d" % player_id
+	var old_stats: Dictionary = player_stats.get(player_id, {})
+	var old_count: int = int(old_stats.get("lanterns", 0))
 	players[player_id] = {
 		"id": player_id,
 		"slot": safe_slot,
 		"position": spawn_position,
+	}
+	player_stats[player_id] = {
+		"id": player_id,
+		"slot": safe_slot,
+		"name": safe_name,
+		"is_bot": is_bot,
+		"connected": true,
+		"lanterns": old_count,
 	}
 	action_cooldowns[player_id] = 0.0
 
@@ -59,16 +110,22 @@ func add_player(player_id: int, slot: int) -> void:
 func remove_player(player_id: int) -> void:
 	players.erase(player_id)
 	action_cooldowns.erase(player_id)
+	if player_stats.has(player_id):
+		var stats: Dictionary = player_stats[player_id]
+		stats["connected"] = false
+		player_stats[player_id] = stats
 
 
 func tick(delta: float) -> void:
+	if not complete:
+		elapsed_time += delta
 	for player_id in action_cooldowns.keys():
 		var remaining: float = float(action_cooldowns[player_id]) - delta
 		action_cooldowns[player_id] = maxf(remaining, 0.0)
 
 
 func move_player(player_id: int, input_vector: Vector2, delta: float) -> void:
-	if not players.has(player_id):
+	if not players.has(player_id) or complete:
 		return
 	var player: Dictionary = players[player_id]
 	var current_position: Vector3 = player["position"]
@@ -109,8 +166,23 @@ func try_collect(player_id: int) -> Dictionary:
 	selected["collected"] = true
 	selected["collected_by"] = player_id
 	lanterns[nearest_index] = selected
+	if not player_stats.has(player_id):
+		var player_data: Dictionary = player
+		player_stats[player_id] = {
+			"id": player_id,
+			"slot": int(player_data.get("slot", 1)),
+			"name": "Player %d" % player_id,
+			"is_bot": false,
+			"connected": true,
+			"lanterns": 0,
+		}
+	var stats: Dictionary = player_stats[player_id]
+	stats["lanterns"] = int(stats.get("lanterns", 0)) + 1
+	player_stats[player_id] = stats
 	action_cooldowns[player_id] = ACTION_COOLDOWN
 	complete = get_collected_count() == lanterns.size()
+	if complete:
+		finish_time = elapsed_time
 	return {
 		"ok": true,
 		"lantern_id": nearest_index,
@@ -134,15 +206,33 @@ func get_collected_count() -> int:
 	return count
 
 
+func get_results() -> Array:
+	var result: Array = []
+	for player_id in player_stats.keys():
+		var stats: Dictionary = player_stats[player_id]
+		result.append({
+			"id": int(player_id),
+			"slot": int(stats.get("slot", 1)),
+			"name": str(stats.get("name", "Player")),
+			"is_bot": bool(stats.get("is_bot", false)),
+			"connected": bool(stats.get("connected", false)),
+			"lanterns": int(stats.get("lanterns", 0)),
+		})
+	return result
+
+
 func get_snapshot() -> Dictionary:
 	var player_data: Array = []
 	for player_id in players.keys():
 		var player: Dictionary = players[player_id]
 		var position: Vector3 = player["position"]
+		var stats: Dictionary = player_stats.get(player_id, {})
 		player_data.append({
 			"id": int(player_id),
 			"slot": int(player["slot"]),
 			"position": [position.x, position.y, position.z],
+			"name": str(stats.get("name", "Player")),
+			"is_bot": bool(stats.get("is_bot", false)),
 		})
 	var lantern_data: Array = []
 	for lantern in lanterns:
@@ -156,6 +246,10 @@ func get_snapshot() -> Dictionary:
 		"collected_count": get_collected_count(),
 		"total_lanterns": lanterns.size(),
 		"complete": complete,
+		"phase": "results" if complete else "playing",
+		"elapsed": elapsed_time,
+		"finish_time": finish_time,
+		"results": get_results() if complete else [],
 	}
 
 

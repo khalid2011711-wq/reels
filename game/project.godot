@@ -1,11 +1,11 @@
 ; Engine configuration file.
-; Oasis Lanterns - Stage 2 Wadi of Echoes gameplay test.
+; Oasis Lanterns - Stage 3 rooms, bots, and results test.
 config_version=5
 
 [application]
 
 config/name="Oasis Lanterns"
-config/description="Original cooperative 3D Android game. Stage 2: collect lanterns in Wadi of Echoes."
+config/description="Original cooperative 3D Android game. Stage 3: rooms, bots, and results in Wadi of Echoes."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://icon.svg"

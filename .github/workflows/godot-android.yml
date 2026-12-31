@@ -100,6 +100,10 @@ jobs:
         run: |
           "$GODOT" --headless --path game --quit-after 10
 
+      - name: Run Stage 3 rules and bot test
+        run: |
+          "$GODOT" --headless --path game --script res://tests/stage3_test.gd
+
       - name: Export debug APK
         run: |
           mkdir -p game/build
@@ -109,6 +113,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: oasis-lanterns-stage2-debug
+          name: oasis-lanterns-stage3-debug
           path: game/build/OasisLanterns-debug.apk
           if-no-files-found: error

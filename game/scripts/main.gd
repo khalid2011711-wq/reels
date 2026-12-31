@@ -4,19 +4,29 @@ const PlayerScript = preload("res://scripts/player.gd")
 const JoystickScript = preload("res://scripts/touch_joystick.gd")
 const WadiMapScript = preload("res://scripts/wadi_map.gd")
 const GameRulesScript = preload("res://scripts/game_rules.gd")
+const RoomDirectoryScript = preload("res://scripts/room_directory.gd")
+const BotBrainScript = preload("res://scripts/bot_brain.gd")
+const GameUIScript = preload("res://scripts/game_ui.gd")
 const PORT: int = 7777
 const MAX_PLAYERS: int = 4
+const MAX_BOTS: int = 3
 const TOTAL_LANTERNS: int = 8
+const BOT_ID_START: int = 1001
 const SNAPSHOT_INTERVAL: float = 0.05
 const INPUT_INTERVAL: float = 0.05
+const DEFAULT_ROOM_NAME: String = "Wadi Room"
 
 var players: Dictionary = {}
 var inputs: Dictionary = {}
+var bot_brains: Dictionary = {}
 var rules = null
 var map = null
+var room_directory = null
+var ui = null
 var active_peer: ENetMultiplayerPeer = null
 var is_host: bool = false
 var network_active: bool = false
+var room_joined: bool = false
 var input_enabled: bool = false
 var connecting: bool = false
 var connection_clock: float = 0.0
@@ -28,6 +38,9 @@ var input_clock: float = 0.0
 var last_sent_input: Vector2 = Vector2.ZERO
 var touch_size: float = 80.0
 var current_state: Dictionary = {}
+var room_name: String = DEFAULT_ROOM_NAME
+var bot_count: int = 0
+var results_visible: bool = false
 
 var menu_panel: PanelContainer
 var status_label: Label
@@ -38,6 +51,18 @@ var leave_button: Button
 var hud_hint: Label
 var action_button: Button
 var joystick = null
+var room_name_edit: LineEdit
+var bot_count_slider: HSlider
+var bot_count_label: Label
+var room_list: VBoxContainer
+var refresh_rooms_button: Button
+var results_panel: PanelContainer
+var results_title: Label
+var results_time_label: Label
+var results_list: VBoxContainer
+var results_hint: Label
+var results_restart_button: Button
+var results_leave_button: Button
 
 
 func _ready() -> void:
@@ -48,10 +73,18 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	room_directory = RoomDirectoryScript.new()
+	room_directory.rooms_changed.connect(_on_rooms_changed)
 	_refresh_local_addresses()
 	_reset_game_state()
 	_show_menu()
-	_set_status("Choose Host or Join")
+	_set_status("Choose a room or join by IP")
+	_start_room_discovery()
+
+
+func _process(delta: float) -> void:
+	if room_directory != null:
+		room_directory.update(delta)
 
 
 func _build_world() -> void:
@@ -91,130 +124,39 @@ func _build_world() -> void:
 func _build_ui() -> void:
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
-	var root := Control.new()
-	canvas.add_child(root)
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_PASS
-
-	joystick = JoystickScript.new()
-	joystick.position = Vector2(24.0, 450.0)
-	joystick.size = Vector2(240.0, 240.0)
-	joystick.base_radius = 80.0
-	joystick.knob_radius = 34.0
-	root.add_child(joystick)
-	joystick.visible = false
-
-	status_label = _make_label("Not connected", 18)
-	status_label.position = Vector2(20.0, 16.0)
-	status_label.size = Vector2(700.0, 36.0)
-	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	root.add_child(status_label)
-
-	ip_label = _make_label("", 16)
-	ip_label.position = Vector2(850.0, 16.0)
-	ip_label.size = Vector2(410.0, 36.0)
-	ip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	root.add_child(ip_label)
-
-	objective_label = _make_label("Wadi of Echoes - Lanterns: 0 / 8", 20)
-	objective_label.position = Vector2(350.0, 56.0)
-	objective_label.size = Vector2(580.0, 38.0)
-	root.add_child(objective_label)
-	objective_label.visible = false
-
-	leave_button = Button.new()
-	leave_button.text = "Leave room"
-	leave_button.position = Vector2(1110.0, 104.0)
-	leave_button.size = Vector2(150.0, 42.0)
-	leave_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	leave_button.focus_mode = Control.FOCUS_NONE
-	root.add_child(leave_button)
-	leave_button.visible = false
-
-	action_button = Button.new()
-	action_button.text = "LIGHT"
-	action_button.position = Vector2(1120.0, 540.0)
-	action_button.size = Vector2(120.0, 120.0)
-	action_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	action_button.focus_mode = Control.FOCUS_NONE
-	root.add_child(action_button)
-	action_button.visible = false
-
-	hud_hint = _make_label("Move near a lantern. Press LIGHT or Space.", 17)
-	hud_hint.position = Vector2(300.0, 650.0)
-	hud_hint.size = Vector2(680.0, 50.0)
-	root.add_child(hud_hint)
-	hud_hint.visible = false
-
-	menu_panel = PanelContainer.new()
-	menu_panel.anchor_left = 0.5
-	menu_panel.anchor_right = 0.5
-	menu_panel.anchor_top = 0.5
-	menu_panel.anchor_bottom = 0.5
-	menu_panel.offset_left = -320.0
-	menu_panel.offset_right = 320.0
-	menu_panel.offset_top = -270.0
-	menu_panel.offset_bottom = 270.0
-	root.add_child(menu_panel)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
-	menu_panel.add_child(vbox)
-
-	vbox.add_child(_make_label("OASIS LANTERNS", 32))
-	vbox.add_child(_make_label("Stage 2 - Wadi of Echoes", 18))
-	var instructions := _make_label(
-		"Collect all 8 echo lanterns together. Host and Join use the same hotspot.",
-		16
-	)
-	instructions.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	instructions.custom_minimum_size = Vector2(580.0, 46.0)
-	vbox.add_child(instructions)
-
-	ip_edit = LineEdit.new()
-	ip_edit.placeholder_text = "Host IP, for example 192.168.43.1"
-	ip_edit.custom_minimum_size = Vector2(580.0, 42.0)
-	vbox.add_child(ip_edit)
-
-	var host_button := Button.new()
-	host_button.text = "Host a room"
-	host_button.custom_minimum_size = Vector2(580.0, 42.0)
-	host_button.pressed.connect(_on_host_pressed)
-	vbox.add_child(host_button)
-
-	var join_button := Button.new()
-	join_button.text = "Join by IP"
-	join_button.custom_minimum_size = Vector2(580.0, 42.0)
-	join_button.pressed.connect(_on_join_pressed)
-	vbox.add_child(join_button)
-
-	vbox.add_child(_make_label("Touch size", 16))
-	var touch_size_slider := HSlider.new()
-	touch_size_slider.min_value = 60.0
-	touch_size_slider.max_value = 100.0
-	touch_size_slider.step = 5.0
-	touch_size_slider.value = touch_size
-	touch_size_slider.custom_minimum_size = Vector2(580.0, 28.0)
-	touch_size_slider.value_changed.connect(_on_touch_size_changed)
-	vbox.add_child(touch_size_slider)
-
-	var note := _make_label(
-		"No internet is needed. Both phones must use the same hotspot.",
-		14
-	)
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.custom_minimum_size = Vector2(580.0, 38.0)
-	vbox.add_child(note)
+	ui = GameUIScript.new()
+	ui.host_requested.connect(_on_host_pressed)
+	ui.play_bots_requested.connect(_on_play_bots_pressed)
+	ui.join_ip_requested.connect(_on_join_pressed)
+	ui.join_room_requested.connect(_on_join_room_pressed)
+	ui.refresh_requested.connect(_on_refresh_rooms_pressed)
+	ui.touch_size_changed.connect(_on_touch_size_changed)
+	ui.bot_count_changed.connect(_on_bot_count_changed)
+	canvas.add_child(ui)
+	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	joystick = ui.joystick
+	status_label = ui.status_label
+	objective_label = ui.objective_label
+	ip_label = ui.ip_label
+	ip_edit = ui.ip_edit
+	leave_button = ui.leave_button
+	hud_hint = ui.hud_hint
+	action_button = ui.action_button
+	menu_panel = ui.menu_panel
+	room_name_edit = ui.room_name_edit
+	bot_count_slider = ui.bot_count_slider
+	bot_count_label = ui.bot_count_label
+	room_list = ui.room_list
+	refresh_rooms_button = ui.refresh_rooms_button
+	results_panel = ui.results_panel
+	results_title = ui.results_title
+	results_time_label = ui.results_time_label
+	results_list = ui.results_list
+	results_hint = ui.results_hint
+	results_restart_button = ui.results_restart_button
+	results_leave_button = ui.results_leave_button
+	_on_bot_count_changed(0.0)
 	_on_touch_size_changed(touch_size)
-
-
-func _make_label(text: String, font_size: int) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.add_theme_font_size_override("font_size", font_size)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return label
 
 
 func _refresh_local_addresses() -> void:
@@ -235,10 +177,43 @@ func _refresh_local_addresses() -> void:
 		ip_label.text = "Local IP: unavailable"
 
 
+func _local_ipv4() -> String:
+	for address in IP.get_local_addresses():
+		var text := str(address)
+		if text.contains(".") and not text.begins_with("127.") and text != "0.0.0.0":
+			return text
+	return ""
+
+
+func _on_bot_count_changed(value: float) -> void:
+	bot_count = int(value)
+	if bot_count_label != null:
+		bot_count_label.text = "Bots: %d" % bot_count
+
+
+func _on_play_bots_pressed() -> void:
+	bot_count_slider.value = 3.0
+	_on_bot_count_changed(3.0)
+	_on_host_pressed()
+
+
+func _on_refresh_rooms_pressed() -> void:
+	if room_directory != null:
+		room_directory.request_rooms()
+		_set_status("Looking for rooms on this hotspot...")
+
+
+func _on_rooms_changed(_rooms: Array) -> void:
+	if room_directory != null:
+		ui.rebuild_room_list(room_directory.get_rooms())
+
+
 func _on_host_pressed() -> void:
 	if network_active or connecting:
 		return
 	_reset_network()
+	room_name = _clean_room_name(room_name_edit.text)
+	bot_count = int(bot_count_slider.value)
 	var peer := ENetMultiplayerPeer.new()
 	var error := peer.create_server(PORT, MAX_PLAYERS - 1)
 	if error != OK:
@@ -249,22 +224,39 @@ func _on_host_pressed() -> void:
 	multiplayer.multiplayer_peer = peer
 	is_host = true
 	network_active = true
+	room_joined = true
 	input_enabled = true
 	local_player_id = 1
 	local_slot = 1
-	_add_host_player(1, 1)
+	_add_host_player(1, 1, _character_name(1), false)
+	_add_bots(bot_count)
 	_show_game()
 	_refresh_local_addresses()
-	_set_status("Hosting on port %d" % PORT)
+	var discovery_error: Error = _start_host_discovery()
+	_set_status("Room '%s' is open on port %d" % [room_name, PORT])
+	if discovery_error != OK:
+		_set_status("Room is open; UDP discovery is unavailable. Share the IP.")
 	_publish_state()
 
 
 func _on_join_pressed() -> void:
-	if network_active or connecting:
-		return
 	var address := ip_edit.text.strip_edges()
 	if address.is_empty():
 		_set_status("Enter the host IP first")
+		return
+	_connect_to_address(address)
+
+
+func _on_join_room_pressed(room: Dictionary) -> void:
+	var address := str(room.get("ip", "")).strip_edges()
+	if address.is_empty():
+		_set_status("This room has no usable IP")
+		return
+	_connect_to_address(address)
+
+
+func _connect_to_address(address: String) -> void:
+	if network_active or connecting:
 		return
 	_reset_network()
 	var peer := ENetMultiplayerPeer.new()
@@ -272,11 +264,13 @@ func _on_join_pressed() -> void:
 	if error != OK:
 		peer.close()
 		_set_status("Could not create the client")
+		_start_room_discovery()
 		return
 	active_peer = peer
 	multiplayer.multiplayer_peer = peer
 	is_host = false
 	network_active = true
+	room_joined = false
 	connecting = true
 	connection_clock = 0.0
 	input_enabled = false
@@ -294,6 +288,7 @@ func _on_connection_failed() -> void:
 		return
 	_reset_network()
 	_show_menu()
+	_start_room_discovery()
 	_set_status("Could not connect. Check the IP and hotspot.")
 
 
@@ -302,24 +297,23 @@ func _on_server_disconnected() -> void:
 		return
 	_reset_network()
 	_show_menu()
+	_start_room_discovery()
 	_set_status("Host disconnected.")
 
 
 func _on_peer_connected(id: int) -> void:
 	if not is_host or resetting_network or id == 1:
 		return
-	if players.size() >= MAX_PLAYERS:
+	var slot := _first_free_slot()
+	if players.size() >= MAX_PLAYERS or slot == 0:
 		rpc_id(id, "receive_room_full")
 		if active_peer != null:
 			active_peer.disconnect_peer(id)
 		return
-	var slot := _first_free_slot()
-	if slot == 0:
-		rpc_id(id, "receive_room_full")
-		return
-	_add_host_player(id, slot)
-	rpc_id(id, "receive_welcome", id, slot, rules.get_snapshot())
+	_add_host_player(id, slot, _character_name(slot), false)
+	rpc_id(id, "receive_welcome", id, slot, _make_state())
 	_publish_state()
+	_refresh_room_info()
 	_set_status("Hosting: %d player(s)" % players.size())
 
 
@@ -328,13 +322,37 @@ func _on_peer_disconnected(id: int) -> void:
 		return
 	_remove_player(id)
 	_publish_state()
+	_refresh_room_info()
 	_set_status("Hosting: %d player(s)" % players.size())
 
 
 func _on_leave_pressed() -> void:
 	_reset_network()
 	_show_menu()
+	_start_room_discovery()
 	_set_status("Left the room.")
+
+
+func _on_restart_pressed() -> void:
+	if not is_host or not room_joined or rules == null or not rules.complete:
+		return
+	rules.restart()
+	_setup_bot_brains()
+	input_enabled = true
+	results_visible = false
+	_show_game()
+	_refresh_room_info()
+	_set_status("New round started")
+	_publish_state()
+
+
+func _clean_room_name(value: String) -> String:
+	var cleaned: String = value.strip_edges()
+	if cleaned.is_empty():
+		return DEFAULT_ROOM_NAME
+	if cleaned.length() > 24:
+		return cleaned.substr(0, 24)
+	return cleaned
 
 
 func _on_touch_size_changed(value: float) -> void:
@@ -356,9 +374,9 @@ func _request_action() -> void:
 		rpc_id(1, "receive_action")
 
 
-func _host_action(player_id: int) -> void:
+func _host_action(player_id: int, publish: bool = true) -> Dictionary:
 	if not is_host or rules == null:
-		return
+		return {"ok": false}
 	var result: Dictionary = rules.try_collect(player_id)
 	if bool(result.get("ok", false)):
 		if bool(result.get("complete", false)):
@@ -367,7 +385,9 @@ func _host_action(player_id: int) -> void:
 			_set_status("Lantern collected!")
 	else:
 		_set_status(str(result.get("reason", "Try again.")))
-	_publish_state()
+	if publish:
+		_publish_state()
+	return result
 
 
 func _physics_process(delta: float) -> void:
@@ -378,19 +398,32 @@ func _physics_process(delta: float) -> void:
 		if connection_clock >= 10.0:
 			_reset_network()
 			_show_menu()
+			_start_room_discovery()
 			_set_status("Connection timed out. Check the IP and hotspot.")
 		return
 	if is_host:
+		if rules.complete:
+			return
 		rules.tick(delta)
-		inputs[local_player_id] = _read_local_input()
+		inputs[local_player_id] = _read_local_input() if input_enabled else Vector2.ZERO
+		var completed_by_bot: bool = false
+		for bot_id in bot_brains.keys():
+			var brain = bot_brains[bot_id]
+			var command: Dictionary = brain.update(delta)
+			inputs[int(bot_id)] = command.get("input", Vector2.ZERO)
+			if bool(command.get("action", false)):
+				var result: Dictionary = _host_action(int(bot_id), false)
+				if bool(result.get("complete", false)):
+					completed_by_bot = true
 		for player_id in rules.players.keys():
 			var input_vector: Vector2 = inputs.get(player_id, Vector2.ZERO)
 			rules.move_player(int(player_id), input_vector, delta)
-			if players.has(int(player_id)):
-				players[int(player_id)].snap_to(rules.get_player_position(int(player_id)))
 		snapshot_clock += delta
-		if snapshot_clock >= SNAPSHOT_INTERVAL:
+		if completed_by_bot or snapshot_clock >= SNAPSHOT_INTERVAL:
 			snapshot_clock = 0.0
+			for player_id in rules.players.keys():
+				if players.has(int(player_id)):
+					players[int(player_id)].snap_to(rules.get_player_position(int(player_id)))
 			_publish_state()
 	elif input_enabled:
 		input_clock += delta
@@ -402,7 +435,12 @@ func _physics_process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not input_enabled or resetting_network:
+	if resetting_network:
+		return
+	if results_panel != null and results_panel.visible:
+		_handle_results_input(event)
+		return
+	if not input_enabled:
 		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
@@ -416,8 +454,6 @@ func _input(event: InputEvent) -> void:
 		var mouse_button := event as InputEventMouseButton
 		if mouse_button.button_index != MOUSE_BUTTON_LEFT or not mouse_button.pressed:
 			return
-		# Touch emulation sends a mouse event before the original touch event.
-		# Ignore that copy so one tap cannot produce two actions.
 		if mouse_button.device == InputEvent.DEVICE_ID_EMULATION:
 			return
 		if _handle_game_button(action_button, mouse_button.position):
@@ -426,16 +462,51 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
-func _handle_game_button(button: Button, point: Vector2) -> bool:
+func _handle_results_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if not touch.pressed:
+			return
+		if _handle_results_button(results_restart_button, touch.position):
+			get_viewport().set_input_as_handled()
+		elif _handle_results_button(results_leave_button, touch.position):
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var mouse_button := event as InputEventMouseButton
+		if mouse_button.button_index != MOUSE_BUTTON_LEFT or not mouse_button.pressed:
+			return
+		if mouse_button.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if _handle_results_button(results_restart_button, mouse_button.position):
+			get_viewport().set_input_as_handled()
+		elif _handle_results_button(results_leave_button, mouse_button.position):
+			get_viewport().set_input_as_handled()
+
+
+func _button_contains(button: Button, point: Vector2) -> bool:
 	if button == null or not button.is_visible_in_tree():
 		return false
 	var local_point := button.get_global_transform_with_canvas().affine_inverse().xform(point)
-	if not Rect2(Vector2.ZERO, button.size).has_point(local_point):
+	return Rect2(Vector2.ZERO, button.size).has_point(local_point)
+
+
+func _handle_game_button(button: Button, point: Vector2) -> bool:
+	if not _button_contains(button, point):
 		return false
 	if button == leave_button:
 		_on_leave_pressed()
 	else:
 		_request_action()
+	return true
+
+
+func _handle_results_button(button: Button, point: Vector2) -> bool:
+	if not _button_contains(button, point):
+		return false
+	if button == results_restart_button:
+		_on_restart_pressed()
+	else:
+		_on_leave_pressed()
 	return true
 
 
@@ -467,14 +538,38 @@ func _read_local_input() -> Vector2:
 	return keyboard.limit_length(1.0)
 
 
-func _create_player(player_id: int, slot: int) -> void:
+func _is_bot_id(player_id: int) -> bool:
+	return player_id >= BOT_ID_START and player_id < BOT_ID_START + MAX_BOTS
+
+
+func _bot_name(bot_index: int) -> String:
+	match bot_index:
+		0:
+			return "Pip"
+		1:
+			return "Moss"
+		2:
+			return "Pebble"
+		_:
+			return "Bot"
+
+
+func _create_player(
+		player_id: int,
+		slot: int,
+		display_name: String = "",
+		is_bot: bool = false
+) -> void:
 	if players.has(player_id):
 		return
+	var safe_name: String = display_name
+	if safe_name.is_empty():
+		safe_name = _bot_name(player_id - BOT_ID_START) if is_bot else _character_name(slot)
 	var actor = PlayerScript.new()
 	actor.player_id = player_id
 	actor.slot = slot
-	actor.character_name = _character_name(slot)
-	actor.actor_color = _player_color(slot)
+	actor.character_name = safe_name
+	actor.actor_color = _player_color(slot, player_id, is_bot)
 	actor.name = "Player_%d" % player_id
 	add_child(actor)
 	actor.snap_to(_spawn_position(slot))
@@ -482,10 +577,48 @@ func _create_player(player_id: int, slot: int) -> void:
 	inputs[player_id] = Vector2.ZERO
 
 
-func _add_host_player(player_id: int, slot: int) -> void:
-	rules.add_player(player_id, slot)
-	_create_player(player_id, slot)
+func _add_host_player(
+		player_id: int,
+		slot: int,
+		display_name: String = "",
+		is_bot: bool = false
+) -> void:
+	var safe_name: String = display_name
+	if safe_name.is_empty():
+		safe_name = _bot_name(player_id - BOT_ID_START) if is_bot else _character_name(slot)
+	rules.add_player(player_id, slot, safe_name, is_bot)
+	_create_player(player_id, slot, safe_name, is_bot)
 	players[player_id].snap_to(rules.get_player_position(player_id))
+	inputs[player_id] = Vector2.ZERO
+
+
+func _add_bots(requested_count: int) -> void:
+	for bot_id in bot_brains.keys():
+		_remove_player(int(bot_id))
+	var desired: int = clampi(requested_count, 0, MAX_BOTS)
+	for index in range(desired):
+		var slot := _first_free_slot()
+		if slot == 0:
+			break
+		var bot_id: int = BOT_ID_START + index
+		_add_host_player(bot_id, slot, _bot_name(index), true)
+		var brain = BotBrainScript.new()
+		brain.setup(rules, bot_id)
+		bot_brains[bot_id] = brain
+	bot_count = bot_brains.size()
+
+
+func _setup_bot_brains() -> void:
+	bot_brains.clear()
+	if not is_host or rules == null:
+		return
+	for player_id in rules.players.keys():
+		if not _is_bot_id(int(player_id)):
+			continue
+		var brain = BotBrainScript.new()
+		brain.setup(rules, int(player_id))
+		bot_brains[int(player_id)] = brain
+	bot_count = bot_brains.size()
 
 
 func _remove_player(player_id: int) -> void:
@@ -494,6 +627,7 @@ func _remove_player(player_id: int) -> void:
 		players.erase(player_id)
 		actor.queue_free()
 	inputs.erase(player_id)
+	bot_brains.erase(player_id)
 	if is_host and rules != null:
 		rules.remove_player(player_id)
 
@@ -531,34 +665,52 @@ func _character_name(slot: int) -> String:
 			return "Nour"
 
 
-func _player_color(slot: int) -> Color:
-	match slot:
-		1:
-			return Color(0.2, 0.8, 1.0)
-		2:
-			return Color(1.0, 0.35, 0.35)
-		3:
-			return Color(0.45, 1.0, 0.45)
-		_:
-			return Color(0.85, 0.45, 1.0)
+func _player_color(slot: int, player_id: int = 0, is_bot: bool = false) -> Color:
+	var bot_colors: Array = [
+		Color(1.0, 0.65, 0.2),
+		Color(0.7, 0.45, 1.0),
+		Color(0.2, 0.9, 0.7),
+	]
+	if is_bot:
+		var bot_index: int = (player_id - BOT_ID_START) % 3
+		return bot_colors[bot_index]
+	var human_colors: Array = [
+		Color(0.2, 0.8, 1.0),
+		Color(1.0, 0.35, 0.35),
+		Color(0.45, 1.0, 0.45),
+		Color(0.85, 0.45, 1.0),
+	]
+	return human_colors[clampi(slot - 1, 0, 3)]
+
+
+func _make_state() -> Dictionary:
+	var state: Dictionary = rules.get_snapshot()
+	state["room_name"] = room_name
+	state["bot_count"] = bot_brains.size() if is_host else int(state.get("bot_count", 0))
+	return state
 
 
 func _publish_state() -> void:
 	if rules == null:
 		return
-	var state: Dictionary = rules.get_snapshot()
+	var state: Dictionary = _make_state()
 	_apply_state(state)
 	if not is_host or not network_active:
 		return
 	for player_id in rules.players.keys():
-		if int(player_id) != 1:
-			rpc_id(int(player_id), "receive_state", state)
+		var id: int = int(player_id)
+		if id == 1 or _is_bot_id(id):
+			continue
+		rpc_id(id, "receive_state", state)
 
 
 func _apply_state(state: Dictionary) -> void:
 	if typeof(state) != TYPE_DICTIONARY:
 		return
+	var was_complete: bool = results_visible
 	current_state = state.duplicate(true)
+	if not str(state.get("room_name", "")).is_empty():
+		room_name = str(state["room_name"])
 	var seen: Dictionary = {}
 	var player_data: Array = state.get("players", [])
 	for item in player_data:
@@ -570,8 +722,10 @@ func _apply_state(state: Dictionary) -> void:
 		if player_id <= 0:
 			continue
 		seen[player_id] = true
+		var display_name: String = str(data.get("name", ""))
+		var is_bot: bool = bool(data.get("is_bot", false))
 		if not players.has(player_id):
-			_create_player(player_id, slot)
+			_create_player(player_id, slot, display_name, is_bot)
 		var position_data: Array = data.get("position", [0.0, 0.0, 0.0])
 		if position_data.size() >= 3:
 			var target := Vector3(
@@ -602,6 +756,10 @@ func _apply_state(state: Dictionary) -> void:
 	if map != null:
 		map.set_game_complete(is_complete)
 	_update_objective(collected_count, total_lanterns, is_complete)
+	if is_complete:
+		_show_results(state)
+	elif was_complete:
+		_resume_game()
 
 
 func _update_objective(collected_count: int, total_lanterns: int, is_complete: bool) -> void:
@@ -616,8 +774,23 @@ func _update_objective(collected_count: int, total_lanterns: int, is_complete: b
 		]
 
 
+func _show_results(state: Dictionary) -> void:
+	results_visible = true
+	input_enabled = false
+	ui.show_results(state, is_host)
+
+
+func _resume_game() -> void:
+	results_visible = false
+	input_enabled = room_joined
+	_show_game()
+
+
 func _reset_game_state() -> void:
 	current_state = {}
+	results_visible = false
+	if results_panel != null:
+		results_panel.visible = false
 	if rules != null:
 		rules.reset()
 	if map != null:
@@ -629,7 +802,9 @@ func _reset_network() -> void:
 	if resetting_network:
 		return
 	resetting_network = true
+	_stop_room_discovery()
 	input_enabled = false
+	room_joined = false
 	connecting = false
 	connection_clock = 0.0
 	is_host = false
@@ -642,6 +817,7 @@ func _reset_network() -> void:
 	for player_id in players.keys():
 		_remove_player(int(player_id))
 	inputs.clear()
+	bot_brains.clear()
 	if active_peer != null:
 		active_peer.close()
 		active_peer = null
@@ -651,27 +827,19 @@ func _reset_network() -> void:
 
 
 func _show_menu() -> void:
+	input_enabled = false
+	results_visible = false
+	ui.show_menu()
 	if joystick != null:
 		joystick.set_button_size(touch_size)
 		joystick.position = Vector2(24.0, 690.0 - joystick.size.y)
-	menu_panel.visible = true
-	joystick.visible = false
-	action_button.visible = false
-	leave_button.visible = false
-	hud_hint.visible = false
-	objective_label.visible = false
 
 
 func _show_game() -> void:
+	results_visible = false
+	ui.show_game(input_enabled, room_joined)
 	if joystick != null:
-		joystick.set_button_size(touch_size)
 		joystick.position = Vector2(24.0, 690.0 - joystick.size.y)
-	menu_panel.visible = false
-	joystick.visible = input_enabled
-	action_button.visible = input_enabled
-	leave_button.visible = true
-	hud_hint.visible = true
-	objective_label.visible = true
 
 
 func _set_status(text: String) -> void:
@@ -679,22 +847,62 @@ func _set_status(text: String) -> void:
 		status_label.text = text
 
 
+func _room_info() -> Dictionary:
+	return {
+		"name": room_name,
+		"ip": _local_ipv4(),
+		"port": PORT,
+		"players": players.size(),
+		"max_players": MAX_PLAYERS,
+		"bots": bot_brains.size(),
+		"phase": "results" if rules != null and rules.complete else "playing",
+		"collected": rules.get_collected_count() if rules != null else 0,
+		"total": TOTAL_LANTERNS,
+	}
+
+
+func _refresh_room_info() -> void:
+	if room_directory != null and is_host:
+		room_directory.update_room(_room_info())
+
+
+func _start_host_discovery() -> Error:
+	if room_directory == null:
+		return FAILED
+	_refresh_room_info()
+	return room_directory.start_host(_room_info())
+
+
+func _start_room_discovery() -> void:
+	if room_directory == null:
+		return
+	var error: Error = room_directory.start_client()
+	if error != OK:
+		ui.rebuild_room_list([])
+		_set_status("UDP discovery unavailable; use Join by IP")
+
+
+func _stop_room_discovery() -> void:
+	if room_directory != null:
+		room_directory.stop()
+
+
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func receive_input(input_vector: Vector2) -> void:
-	if not multiplayer.is_server() or resetting_network:
+	if not multiplayer.is_server() or resetting_network or rules.complete:
 		return
 	var sender_id := multiplayer.get_remote_sender_id()
-	if sender_id == 1 or not players.has(sender_id):
+	if sender_id == 1 or not players.has(sender_id) or _is_bot_id(sender_id):
 		return
 	inputs[sender_id] = input_vector.limit_length(1.0)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func receive_action() -> void:
-	if not multiplayer.is_server() or resetting_network:
+	if not multiplayer.is_server() or resetting_network or rules.complete:
 		return
 	var sender_id := multiplayer.get_remote_sender_id()
-	if sender_id == 1 or not players.has(sender_id):
+	if sender_id == 1 or not players.has(sender_id) or _is_bot_id(sender_id):
 		return
 	_host_action(sender_id)
 
@@ -707,11 +915,15 @@ func receive_welcome(player_id: int, slot: int, state: Dictionary) -> void:
 		return
 	local_player_id = player_id
 	local_slot = slot
-	input_enabled = true
+	room_joined = true
 	connecting = false
 	network_active = true
+	input_enabled = not bool(state.get("complete", false))
 	_apply_state(state)
-	_show_game()
+	if input_enabled:
+		_show_game()
+	else:
+		_show_results(state)
 	_set_status("Connected as %s" % _character_name(slot))
 
 
@@ -730,9 +942,11 @@ func receive_room_full() -> void:
 		return
 	_reset_network()
 	_show_menu()
-	_set_status("Room is full. Maximum is 4 players.")
+	_start_room_discovery()
+	_set_status("Room is full. Maximum is 4 players including bots.")
 
 
 func _exit_tree() -> void:
+	_stop_room_discovery()
 	if active_peer != null:
 		active_peer.close()
