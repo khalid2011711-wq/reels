@@ -102,7 +102,9 @@ jobs:
 
       - name: Run Stage 3 rules and bot test
         run: |
-          "$GODOT" --headless --path game --script res://tests/stage3_test.gd
+          output="$("$GODOT" --headless --path game --script res://tests/stage3_test.gd 2>&1)"
+          printf '%s\n' "$output"
+          printf '%s\n' "$output" | grep -q "STAGE3 TEST OK"
 
       - name: Export debug APK
         run: |

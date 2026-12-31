@@ -3,6 +3,7 @@ extends SceneTree
 const GameRulesScript = preload("res://scripts/game_rules.gd")
 const WadiMapScript = preload("res://scripts/wadi_map.gd")
 const BotBrainScript = preload("res://scripts/bot_brain.gd")
+const RoomDirectoryScript = preload("res://scripts/room_directory.gd")
 const BOT_ID_START: int = 1001
 
 var failures: Array = []
@@ -57,6 +58,22 @@ func _initialize() -> void:
 	for item in rules.get_results():
 		if int(item.get("lanterns", -1)) != 0:
 			failures.append("Restart did not reset player statistics")
+	var directory = RoomDirectoryScript.new()
+	var discovery_error: Error = directory.start_host({
+		"name": "Test Room",
+		"ip": "127.0.0.1",
+		"players": 1,
+		"max_players": 4,
+		"bots": 0,
+		"phase": "playing",
+		"collected": 0,
+		"total": 8,
+	})
+	if discovery_error != OK:
+		failures.append("UDP host discovery could not start")
+	else:
+		directory.update(0.1)
+		directory.stop()
 	map.free()
 	if failures.is_empty():
 		print("STAGE3 TEST OK: bots, results, and restart")
