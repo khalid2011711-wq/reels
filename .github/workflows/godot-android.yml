@@ -96,6 +96,10 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           "$GODOT" --headless --editor --path game --quit
 
+      - name: Run headless smoke test
+        run: |
+          "$GODOT" --headless --path game --quit-after 10
+
       - name: Export debug APK
         run: |
           mkdir -p game/build
